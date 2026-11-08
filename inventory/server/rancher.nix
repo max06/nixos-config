@@ -1,7 +1,11 @@
 # rancher: Proxmox VM running a single-node RKE2 cluster.
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 {
-  imports = [ ../../profiles/virtual ];
+  imports = [
+    ../../profiles/virtual
+    # Pull-through registry mirror for picon (cache on its own disk).
+    ../../system/zot-mirror
+  ];
 
   # Installed with disko: ESP + LVM volume group "pool" with an ext4 root.
   services.lvm.enable = true;
@@ -45,6 +49,26 @@
       };
     };
   };
+
+  # Second Proxmox disk (50 GB) for the zot registry cache (system/zot-mirror).
+  # Formatted once by hand: `mkfs.ext4 -L zot /dev/sdb`. Kept out of disko
+  # because it only holds a cache that can be rebuilt at any time. `nofail`:
+  # a missing disk never blocks booting; zot then stays down (it requires
+  # this mount) instead of filling the root disk.
+  fileSystems."/var/lib/zot" = {
+    device = "/dev/disk/by-label/zot";
+    fsType = "ext4";
+    options = [
+      "nofail"
+      "x-systemd.device-timeout=10s"
+    ];
+  };
+
+  # RKE2 with Cilium: stay on the LTS kernel instead of the server group's
+  # linuxPackages_latest. On 2026-11-07 that jumped to 7.3, whose BPF verifier
+  # rejects Cilium's startup probe ("failed to probe helper ... FnSetRetval
+  # for CGroupSock"), so cilium-agent crashed and the node lost networking.
+  boot.kernelPackages = lib.mkForce pkgs.linuxPackages;
 
   services.rke2 = {
     enable = true;
