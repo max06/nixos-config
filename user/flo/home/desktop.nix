@@ -1,6 +1,12 @@
 # flo's home on desktop hosts: core layer plus Plasma, GUI apps and user
 # services.
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  osConfig,
+  pkgs,
+  ...
+}:
 {
   imports = [
     ./core.nix
@@ -12,6 +18,12 @@
 
   home.username = "flo";
   home.homeDirectory = "/home/flo";
+
+  # monster's iSCSI extension disk (/srv/ext, see inventory/desktop/monster.nix).
+  # Dangles when the LUN isn't mounted, so nothing lands on the root disk.
+  home.file.ext = lib.mkIf (osConfig.networking.hostName == "monster") {
+    source = config.lib.file.mkOutOfStoreSymlink "/srv/ext/flo";
+  };
 
   # ------------------------------------------------------------- development
   programs.vscode = {

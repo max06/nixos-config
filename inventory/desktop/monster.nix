@@ -188,6 +188,27 @@
     discoverPortal = "192.168.30.11:3260";
     enableAutoLoginOut = true;
   };
+  # iscsi.service logs out of every LUN when it stops. Guests with disks on
+  # srv-pm01 must be shut down before that.
+  systemd.services.libvirt-guests = {
+    wants = [ "iscsi.service" ];
+    after = [ "iscsi.service" ];
+  };
+
+  # Extension disk on srv-pm01 (LUN monster-disk-0), as fast as the network
+  # link to it. Subvolume `flo` is linked as ~/ext. nofail: monster boots
+  # without srv-pm01; requires: unmount before iscsi.service logs out.
+  fileSystems."/srv/ext" = {
+    device = "/dev/disk/by-uuid/25636323-e3a9-4b2c-b67d-d5b7adc47b56";
+    fsType = "btrfs";
+    options = [
+      "compress=zstd"
+      "noatime"
+      "nofail"
+      "_netdev"
+      "x-systemd.requires=iscsi.service"
+    ];
+  };
 
   # --------------------------------------------------------- virtualisation
   virtualisation.docker = {
