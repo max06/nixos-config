@@ -20,6 +20,8 @@
     inputs.nixos-hardware.nixosModules.common-pc-ssd
     ../../system/secureboot.nix
     ../../system/logitech
+    # picon GPU worker as an nspawn container (macvlan on br0.20).
+    ../../system/picon-gpu-node
   ];
 
   # ---------------------------------------------------------------- storage
@@ -121,13 +123,36 @@
         MACAddress = "none";
       };
     };
+    # VLAN 20 (server network, picon lives there) on top of br0. Carries no
+    # address for monster itself: it is only the parent link for the picon
+    # GPU node container's macvlan (systemd-nspawn MACVLAN=br0.20), so that
+    # node sits on the same L2 as the Pis, which Cilium's native routing
+    # (autoDirectNodeRoutes) requires. br0 itself stays untouched (VLAN 1).
+    netdevs."40-br0.20" = {
+      netdevConfig = {
+        Kind = "vlan";
+        Name = "br0.20";
+      };
+      vlanConfig.Id = 20;
+    };
     networks = {
       "30-enp45s0" = {
         name = "enp45s0";
         bridge = [ "br0" ];
       };
+      "40-br0.20" = {
+        name = "br0.20";
+        networkConfig = {
+          DHCP = "no";
+          LinkLocalAddressing = "no";
+          IPv6AcceptRA = false;
+        };
+        # No address here by design; don't let it delay network-online.
+        linkConfig.RequiredForOnline = "no";
+      };
       "30-br0" = {
         name = "br0";
+        vlan = [ "br0.20" ];
         DHCP = "yes";
         # Search domain for the server VLAN, so `ssh rancher` and
         # `--target-host rancher` resolve. The VLAN's resolver only answers
