@@ -8,9 +8,19 @@
 # Why nspawn and a Debian rootfs: Rancher's rancher-system-agent installs rke2
 # by writing systemd units, which NixOS keeps read-only, so the node can't be
 # a NixOS container. nspawn runs the Debian tree with its own systemd as PID 1
-# and its own systemd-networkd, which takes the address by DHCP (reservation
-# on the router by MAC; nspawn derives the macvlan MAC from the machine name,
-# so it stays stable).
+# and its own systemd-networkd, which takes the address by DHCP. The router's
+# reservation is keyed on the MAC, so networkd pins it (macvlanMac below).
+#
+# Rebuildable: the tree holds only Debian and what rke2 installs. Everything
+# configured here comes in as read-only binds from the Nix store, and the node
+# registers itself with Rancher on first boot (rancher-register below; token
+# and URL from sops, secrets/picon-gpu-node.yaml). To rebuild:
+#   1. stop systemd-nspawn@srv-gpu01 FIRST: Rancher doesn't uninstall rke2 on
+#      custom nodes, and a running agent re-registers right after step 2,
+#      recreating the node and its password ("Node password rejected" later);
+#   2. delete the machine in Rancher; check that node srv-gpu01 and secret
+#      kube-system/srv-gpu01.node-password.rke2 are gone in picon;
+#   3. remove /var/lib/machines/srv-gpu01 and start the container again.
 #
 # Privileges are kind-style (like `docker run --privileged`): real root, all
 # capabilities, no seccomp filter. kubelet, containerd and Cilium need that,
@@ -23,11 +33,24 @@
 # GPU: the R9700 via /dev/kfd (ROCm compute) and /dev/dri. The desktop keeps
 # using it; pods have no DRM master, so they can render and compute but not
 # touch the display.
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   name = "srv-gpu01";
   root = "/var/lib/machines/${name}";
   keyring = "${pkgs.debian-archive-keyring}/share/keyrings/debian-archive-keyring.pgp";
+  # The router's DHCP reservation for the node is keyed on this MAC.
+  macvlanMac = "86:95:e5:ca:b7:89";
+
+  # Rancher URL, registration token and (for a private CA) its checksum, as an
+  # env file. Guarded like users.yaml: without the file the repo still
+  # evaluates and the node just doesn't register itself.
+  secretsFile = ../../secrets/picon-gpu-node.yaml;
+  haveSecrets = builtins.pathExists secretsFile;
 
   # Creates the Debian trixie rootfs once. Idempotent: does nothing when the
   # tree exists. Builds in a temporary directory and moves it into place only
@@ -53,26 +76,6 @@ let
         trixie "$tmp" https://deb.debian.org/debian
 
       echo ${name} > "$tmp/etc/hostname"
-      # minbase has no /etc/hosts (the installer writes it); containerd copies
-      # it into every pod sandbox and fails without it.
-      printf '%s\n' \
-        "127.0.0.1 localhost" \
-        "127.0.1.1 ${name}" \
-        "::1 localhost ip6-localhost ip6-loopback" \
-        > "$tmp/etc/hosts"
-
-      # DHCP on the macvlan nspawn creates (named mv-<parent>). The client
-      # identifier is the MAC, so the router's reservation matches it.
-      cat > "$tmp/etc/systemd/network/80-macvlan.network" <<'EOF'
-      [Match]
-      Name=mv-*
-
-      [Network]
-      DHCP=yes
-
-      [DHCPv4]
-      ClientIdentifier=mac
-      EOF
 
       # Static symlinks instead of a chroot: works without the container's
       # mounts and is exactly what `systemctl enable` would create.
@@ -96,6 +99,75 @@ let
   rke2Config = pkgs.writeText "${name}-rke2.yaml" ''
     kubelet-arg+:
       - fail-swap-on=false
+  '';
+
+  # minbase has no /etc/hosts (the installer writes it); containerd copies it
+  # into every pod sandbox and fails without it.
+  hosts = pkgs.writeText "${name}-hosts" ''
+    127.0.0.1 localhost
+    127.0.1.1 ${name}
+    ::1 localhost ip6-localhost ip6-loopback
+  '';
+
+  # DHCP on the macvlan nspawn creates (named mv-<parent>), with the pinned
+  # MAC; the client identifier is the MAC too.
+  macvlanNetwork = pkgs.writeText "${name}-macvlan.network" ''
+    [Match]
+    Name=mv-*
+
+    [Link]
+    MACAddress=${macvlanMac}
+
+    [Network]
+    DHCP=yes
+
+    [DHCPv4]
+    ClientIdentifier=mac
+  '';
+
+  # First-boot registration, run by the container's own systemd. Same call
+  # as Rancher's registration command for a worker. With a CA checksum
+  # (private CA), curl can't verify Rancher yet; the installer checks the CA
+  # against the checksum instead.
+  registerScript = pkgs.writeScript "${name}-rancher-register" ''
+    #!/bin/sh
+    set -eu
+    . /etc/rancher-registration.env
+    insecure=""
+    if [ -n "''${RANCHER_CA_CHECKSUM:-}" ]; then insecure="--insecure"; fi
+    curl -fsSL $insecure "$RANCHER_URL/system-agent-install.sh" -o /run/system-agent-install.sh
+    sh /run/system-agent-install.sh \
+      --server "$RANCHER_URL" \
+      --token "$RANCHER_TOKEN" \
+      ''${RANCHER_CA_CHECKSUM:+--ca-checksum "$RANCHER_CA_CHECKSUM"} \
+      --label cattle.io/os=linux \
+      --worker \
+      --node-name ${name} \
+      --taint hive.internal/gpu=true:NoSchedule
+  '';
+
+  # Runs until rancher-system-agent is installed, then never again. Retries
+  # while the network or Rancher isn't there yet.
+  registerUnit = pkgs.writeText "rancher-register.service" ''
+    [Unit]
+    Description=Register ${name} with picon through Rancher
+    Wants=network-online.target
+    After=network-online.target
+    ConditionPathExists=/etc/rancher-registration.env
+    ConditionPathExists=!/etc/systemd/system/rancher-system-agent.service
+    StartLimitIntervalSec=0
+
+    [Service]
+    Type=oneshot
+    ExecStart=/usr/local/sbin/rancher-register
+    Restart=on-failure
+    RestartSec=30
+  '';
+
+  # A drop-in instead of a .wants symlink: binds can only place files.
+  registerWants = pkgs.writeText "50-rancher-register.conf" ''
+    [Unit]
+    Wants=rancher-register.service
   '';
 in
 {
@@ -129,15 +201,28 @@ in
         # through /sys/module/amdgpu/drivers.
         "/sys/module"
         "${rke2Config}:/etc/rancher/rke2/config.yaml.d/90-nspawn.yaml"
+        "${hosts}:/etc/hosts"
+        "${macvlanNetwork}:/etc/systemd/network/80-macvlan.network"
+        "${registerScript}:/usr/local/sbin/rancher-register"
+        "${registerUnit}:/etc/systemd/system/rancher-register.service"
+        "${registerWants}:/etc/systemd/system/multi-user.target.d/50-rancher-register.conf"
         # Masked: with CAP_SYS_MODULE it runs, and libkmod fails on that
         # module tree ("Operation not supported"). It has nothing to load.
         "/dev/null:/etc/systemd/system/systemd-modules-load.service"
-      ];
+      ]
+      ++ lib.optional haveSecrets "${
+        config.sops.secrets."picon-gpu-node/registration".path
+      }:/etc/rancher-registration.env";
       # Mount point for the bpffs Cilium mounts itself; the read-only /sys
       # has none.
       TemporaryFileSystem = [ "/sys/fs/bpf" ];
     };
     networkConfig.MACVLAN = "br0.20";
+  };
+
+  sops.secrets."picon-gpu-node/registration" = lib.mkIf haveSecrets {
+    sopsFile = secretsFile;
+    key = "registration";
   };
 
   # rke2 modprobes these itself, which can't work from inside the container.
@@ -165,9 +250,10 @@ in
     after = [ "network-online.target" ];
     before = [ "systemd-nspawn@${name}.service" ];
     requiredBy = [ "systemd-nspawn@${name}.service" ];
+    # No RemainAfterExit: every container start runs it again, so a removed
+    # tree is rebuilt by just restarting the container (a no-op otherwise).
     serviceConfig = {
       Type = "oneshot";
-      RemainAfterExit = true;
       ExecStart = "${bootstrap}/bin/${name}-bootstrap";
     };
   };

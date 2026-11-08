@@ -12,6 +12,13 @@ keys:
   - &host_pw age1mpdt8n7kjdaurny7wp8pr67y0e4hv26pyexl502zmgqc689ryyaqdfs76e
 
 creation_rules:
+  # Registration of the picon GPU node (system/picon-gpu-node); monster only.
+  - path_regex: secrets/picon-gpu-node\.yaml$
+    key_groups:
+      - pgp:
+          - *flo
+        age:
+          - *host_monster
   - path_regex: secrets/users\.yaml$
     key_groups:
       - pgp:
