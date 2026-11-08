@@ -22,6 +22,17 @@
   };
 
   # ---------------------------------------------------------------- services
+  # ssh-agent starts before Plasma exports the display, so it refuses keys
+  # added with `ssh-add -c` (the sudo key on monster) without ever asking.
+  # Force askpass and read the display from the user manager per prompt.
+  systemd.user.services.ssh-agent.Service.Environment = [
+    "SSH_ASKPASS_REQUIRE=force"
+    "SSH_ASKPASS=${pkgs.writeShellScript "ssh-agent-askpass" ''
+      export $(${pkgs.systemd}/bin/systemctl --user show-environment | ${pkgs.gnugrep}/bin/grep -E '^(DISPLAY|WAYLAND_DISPLAY)=')
+      exec ${pkgs.kdePackages.ksshaskpass}/bin/ksshaskpass "$@"
+    ''}"
+  ];
+
   services.keybase.enable = true;
   services.kbfs.enable = true;
   services.syncthing = {

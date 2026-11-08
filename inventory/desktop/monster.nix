@@ -3,6 +3,7 @@
 # (docker) and a GNS3 lab.
 {
   inputs,
+  lib,
   pkgs,
   pkgs-master,
   modulesPath,
@@ -260,6 +261,23 @@
     "ubridge"
     "wireshark"
   ];
+
+  # ------------------------------------------------------------------- sudo
+  # sudo also accepts a signature from flo's ssh-agent, made with a key from
+  # user/flo/sudo-keys.nix. Loaded with `ssh-add -c -t 8h ~/.ssh/id_sudo`,
+  # every sudo pops a ksshaskpass confirm dialog instead of a password prompt,
+  # which works without a tty (Claude Code). Without the key in the agent, sudo
+  # asks for the password as before. The keys file is a root-owned copy (0444)
+  # like sshd's authorized_keys.d, not a symlink into the store.
+  security.pam.sshAgentAuth = {
+    enable = true;
+    authorizedKeysFiles = [ "/etc/ssh/sudo_authorized_keys.d/%u" ];
+  };
+  security.pam.services.sudo.sshAgentAuth = true;
+  environment.etc."ssh/sudo_authorized_keys.d/flo" = {
+    mode = "0444";
+    text = lib.concatLines (import ../../user/flo/sudo-keys.nix);
+  };
 
   # ------------------------------------------------------------------ tools
   programs.nh = {
