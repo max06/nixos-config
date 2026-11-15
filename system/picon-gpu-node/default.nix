@@ -21,6 +21,8 @@
 #   2. delete the machine in Rancher; check that node srv-gpu01 and secret
 #      kube-system/srv-gpu01.node-password.rke2 are gone in picon;
 #   3. remove /var/lib/machines/srv-gpu01 and start the container again.
+#      Persistent volumes (/var/lib/srv-gpu01-volumes, see `volumes` below)
+#      live outside the tree and survive this.
 #
 # Privileges are kind-style (like `docker run --privileged`): real root, all
 # capabilities, no seccomp filter. kubelet, containerd and Cilium need that,
@@ -45,6 +47,15 @@ let
   keyring = "${pkgs.debian-archive-keyring}/share/keyrings/debian-archive-keyring.pgp";
   # The router's DHCP reservation for the node is keyed on this MAC.
   macvlanMac = "86:95:e5:ca:b7:89";
+
+  # Persistent storage for pods on the node (model files, caches). On monster
+  # next to, not inside, the machine tree, so rebuilding the node keeps it.
+  # In the container it's the path picon's local-path-provisioner hands out
+  # volumes from (repos/deployments: apps/local-path-provisioner).
+  volumes = {
+    host = "/var/lib/${name}-volumes";
+    container = "/var/lib/local-volumes";
+  };
 
   # Rancher URL, registration token and (for a private CA) its checksum, as an
   # env file. Guarded like users.yaml: without the file the repo still
@@ -190,6 +201,7 @@ in
         # All of it, not just renderD128: AMD's device plugin also hands the
         # card node to pods whenever sysfs shows one.
         "/dev/dri"
+        "${volumes.host}:${volumes.container}"
       ];
       BindReadOnly = [
         # Cilium mounts /lib/modules from the node. The tree's symlinks into
@@ -257,6 +269,10 @@ in
       ExecStart = "${bootstrap}/bin/${name}-bootstrap";
     };
   };
+
+  # Host side of the persistent volume bind; nspawn refuses to start when a
+  # bind source is missing.
+  systemd.tmpfiles.rules = [ "d ${volumes.host} 0755 root root -" ];
 
   # Start the container at boot. NixOS doesn't enable machines.target itself.
   systemd.targets.machines.wantedBy = [ "multi-user.target" ];
