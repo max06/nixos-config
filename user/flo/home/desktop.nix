@@ -12,7 +12,8 @@
     ./core.nix
     ../../modules/browsers/vivaldi.nix
     ../../modules/cloud/synology-drive.nix
-    ../../modules/notes/obsidian.nix
+    ../../modules/notes/obsidian
+    ./obsidian.nix
     ../../modules/security/gnupg
   ];
 
@@ -55,7 +56,7 @@
   # ---------------------------------------------------------------- packages
   home.packages = with pkgs; [
     # desktop apps
-    floorp-bin
+    # floorp-bin
     chromium
     libreoffice-qt-stable
     slack
@@ -73,10 +74,38 @@
     # Chat, Cowork and the Claude Code tab. FHS-wrapped, so the Claude Code
     # binaries it downloads at runtime run on NixOS.
     llm-agents.claude-desktop
+    # stdio -> streamable-HTTP bridge: claude_desktop_config.json only takes
+    # command-based servers. Kept for trying out local MCP servers.
+    mcp-proxy
+    # python3 for Claude's shell. pip can't install into the Nix store, so
+    # the libraries the document skills (pdf, xlsx, pptx) import come with
+    # it, plus a few general ones.
+    (python3.withPackages (
+      ps: with ps; [
+        # pdf
+        pypdf
+        pdfplumber
+        pypdfium2
+        pdf2image
+        pytesseract
+        reportlab
+        pillow
+        # office files
+        openpyxl
+        python-pptx
+        lxml
+        defusedxml
+        # data / general
+        pandas
+        numpy
+        matplotlib
+        requests
+        pyyaml
+      ]
+    ))
 
     # lab / ML
     gns3-gui
-    lmstudio
     nvtopPackages.amd
 
     # cli / dev tooling

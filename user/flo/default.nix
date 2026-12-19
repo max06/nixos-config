@@ -38,6 +38,6 @@ in
     programs.fish.enable = true;
 
     # keybase-gui ships an end-of-life Electron; still wanted.
-    nixpkgs.config.permittedInsecurePackages = [ "keybase-gui-6.5.1" ];
+    nixpkgs.config.permittedInsecurePackages = [ "keybase-gui-6.6.3" ];
   };
 }

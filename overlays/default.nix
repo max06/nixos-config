@@ -7,43 +7,6 @@
     inputs.llm-agents.overlays.shared-nixpkgs
 
     (final: prev: {
-      # LM Studio's ROCm engine runs inside the AppImage FHS env and loads the
-      # ROCm runtime from its own vendor pack
-      # (~/.lmstudio/extensions/backends/vendor/linux-llama-rocm-vendor-*).
-      # Those libraries expect libelf and libzstd from the system, which the
-      # upstream FHS env lacks, so the hardware survey fails and the GPU is
-      # never offered.
-      # nix-ld does not help here: the FHS env brings its own dynamic loader.
-      # The package only exposes `callPackage`, so inject a patched
-      # appimageTools through it.
-      lmstudio = prev.lmstudio.override {
-        callPackage =
-          path: args:
-          final.callPackage path (
-            args
-            // {
-              appimageTools = final.appimageTools // {
-                wrapType2 =
-                  wrapArgs:
-                  final.appimageTools.wrapType2 (
-                    wrapArgs
-                    // {
-                      extraPkgs =
-                        pkgs:
-                        wrapArgs.extraPkgs pkgs
-                        ++ [
-                          pkgs.elfutils
-                          pkgs.zstd
-                        ];
-                    }
-                  );
-              };
-            }
-          );
-      };
-    })
-
-    (final: prev: {
       # Claude Desktop >= 2.19675 links libpipewire directly from its native
       # binding, but upstream still lists pipewire only as a runtime (dlopen)
       # dependency, so auto-formatelf fails the build. Fixed here until

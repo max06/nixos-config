@@ -21,7 +21,7 @@
     inputs.nixos-hardware.nixosModules.common-pc-ssd
     ../../system/secureboot.nix
     ../../system/logitech
-    # picon GPU worker as an nspawn container (macvlan on br0.20).
+    # picon GPU worker as an nspawn container (macvlan on enp45s0.20).
     ../../system/picon-gpu-node
   ];
 
@@ -104,6 +104,39 @@
 
   # --------------------------------------------------------------- hardware
   hardware.amdgpu.initrd.enable = true;
+  hardware.amdgpu.overdrive.enable = true; # For fan control
+  services.lact.enable = true; # For fan control
+  # Declarative LACT config (/etc/lact/config.yaml becomes a read-only link;
+  # the GUI still shows everything but can't save). LACT reapplies it on
+  # every daemon start.
+  services.lact.settings = {
+    # Current schema version of LACT 0.10.x. Without it LACT migrates the
+    # file from version 0 at startup and tries to save the result, which
+    # fails on the read-only link. Bump when a LACT update migrates further
+    # (the log then says "migrated config version 7 to 8" and lactd fails).
+    version = 7;
+    daemon = {
+      log_level = "info";
+      admin_group = "wheel";
+      disable_clocks_cleanup = false;
+    };
+    apply_settings_timer = 5;
+    gpus = {
+      # ASUS Radeon AI PRO R9700 (device 1002:7551, subsystem 1043:0626).
+      # Also serves picon's srv-gpu01 (Radiance inference).
+      "1002:7551-1043:0626-0000:34:00.0" = {
+        # Power cap in W (card: 210-330, default 300). Long inference runs
+        # took the VRAM to 100 °C at 300 W and 98 °C at 250 W; LLM decode is
+        # memory-bandwidth bound, so the lower cap costs relatively few
+        # tokens/s.
+        power_cap = 230.0;
+        performance_level = "auto";
+        # The card refuses zero-RPM; leave the fans to the firmware.
+        fan_control_enabled = false;
+      };
+    };
+  };
+
   hardware.ksm.enable = true; # same-page merging across VMs
 
   systemd.coredump.settings.Coredump = {
@@ -124,15 +157,23 @@
         MACAddress = "none";
       };
     };
-    # VLAN 20 (server network, picon lives there) on top of br0. Carries no
-    # address for monster itself: it is only the parent link for the picon
-    # GPU node container's macvlan (systemd-nspawn MACVLAN=br0.20), so that
-    # node sits on the same L2 as the Pis, which Cilium's native routing
-    # (autoDirectNodeRoutes) requires. br0 itself stays untouched (VLAN 1).
-    netdevs."40-br0.20" = {
+    # VLAN 20 (server network, picon lives there) on the bridge port, not on
+    # br0. Carries no address for monster itself: it is only the parent link
+    # for the picon GPU node container's macvlan (systemd-nspawn
+    # MACVLAN=enp45s0.20), so that node sits on the same L2 as the Pis, which
+    # Cilium's native routing (autoDirectNodeRoutes) requires. Tagged frames
+    # are split off to the VLAN before the bridge sees them.
+    #
+    # Not on br0: the macvlan's MAC would propagate to br0, which has no
+    # unicast filter and turns promiscuous. With br_netfilter loaded
+    # (docker), a promiscuous bridge strips conntrack from every multicast
+    # and broadcast it passes up, and the firewall drops those as ct state
+    # invalid: no RAs (IPv6 dies), no mDNS. enp45s0 is promiscuous anyway as
+    # a bridge port. Same effect while tcpdump/Wireshark captures on br0.
+    netdevs."40-enp45s0.20" = {
       netdevConfig = {
         Kind = "vlan";
-        Name = "br0.20";
+        Name = "enp45s0.20";
       };
       vlanConfig.Id = 20;
     };
@@ -140,9 +181,10 @@
       "30-enp45s0" = {
         name = "enp45s0";
         bridge = [ "br0" ];
+        vlan = [ "enp45s0.20" ];
       };
-      "40-br0.20" = {
-        name = "br0.20";
+      "40-enp45s0.20" = {
+        name = "enp45s0.20";
         networkConfig = {
           DHCP = "no";
           LinkLocalAddressing = "no";
@@ -153,7 +195,6 @@
       };
       "30-br0" = {
         name = "br0";
-        vlan = [ "br0.20" ];
         DHCP = "yes";
         # Search domain for the server VLAN, so `ssh rancher` and
         # `--target-host rancher` resolve. The VLAN's resolver only answers
@@ -274,7 +315,20 @@
         NoNewPrivileges = true;
       };
     };
-  networking.firewall.interfaces."br0".allowedTCPPorts = [ 8099 ];
+  networking.firewall.interfaces."br0".allowedTCPPorts = [
+    8099
+    # Obsidian Local REST API / MCP (user/flo/home/obsidian.nix); reached by
+    # picon's Traefik, which serves it with a valid certificate.
+    27124
+  ];
+
+  # API key of the Obsidian Local REST API plugin, merged into its data.json
+  # by home-manager (user/flo/home/obsidian.nix).
+  sops.secrets."obsidian/api-key" = lib.mkIf (builtins.pathExists ../../secrets/obsidian.yaml) {
+    sopsFile = ../../secrets/obsidian.yaml;
+    key = "api-key";
+    owner = "flo";
+  };
 
   users.users.flo.extraGroups = [
     "libvirtd"

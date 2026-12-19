@@ -2,7 +2,7 @@
 #
 # Goal: a Rancher-registered rke2 worker in the picon cluster that can use
 # monster's AMD GPU. The container gets its own address in VLAN 20 (server
-# network, same L2 as the Pis) through a macvlan on br0.20, so Cilium's
+# network, same L2 as the Pis) through a macvlan on enp45s0.20, so Cilium's
 # native routing works as for any other node.
 #
 # Why nspawn and a Debian rootfs: Rancher's rancher-system-agent installs rke2
@@ -229,7 +229,7 @@ in
       # has none.
       TemporaryFileSystem = [ "/sys/fs/bpf" ];
     };
-    networkConfig.MACVLAN = "br0.20";
+    networkConfig.MACVLAN = "enp45s0.20";
   };
 
   sops.secrets."picon-gpu-node/registration" = lib.mkIf haveSecrets {

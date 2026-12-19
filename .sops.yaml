@@ -19,6 +19,13 @@ creation_rules:
           - *flo
         age:
           - *host_monster
+  # API key of the Obsidian Local REST API plugin; monster only.
+  - path_regex: secrets/obsidian\.yaml$
+    key_groups:
+      - pgp:
+          - *flo
+        age:
+          - *host_monster
   - path_regex: secrets/users\.yaml$
     key_groups:
       - pgp:
