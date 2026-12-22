@@ -9,6 +9,9 @@
         name = "Flo";
         email = "7556827+max06@users.noreply.github.com";
       };
+      # Commits only: `signing.signByDefault` also signs tags, and then a
+      # plain `git tag <name>` asks for a message.
+      settings.commit.gpgSign = true;
       signing = {
         key = "FAE80AAB28045B8BE8603DBD07E86793BA50B1F5";
         signer = "gpg";
