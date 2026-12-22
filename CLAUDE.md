@@ -87,7 +87,7 @@ before evaluating, or evaluation fails with "is not tracked by Git".
 
 - Ask before touching secrets, disks (`disko`, `fileSystems`, `luks`), boot
   (`lanzaboote`, `systemd-boot`), or `stateVersion`.
-- No push/fetch to the remote. No attempt to reach any host in the inventory.
+- No push to the remote unless Flo asks. No attempt to reach any host in the inventory.
 - Prefer upstream NixOS / home-manager / plasma-manager options over raw text.
 - Small, reviewable steps; re-check evaluation after each.
 
